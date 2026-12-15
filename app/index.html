@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenNet Lite</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef1f5;--fg:#1a2433;--dim:#667489;--ac:#0b6b63;--pr:#9a5b00;--er:#b3261e;--wr:#8a6100;--bar:#e1e6ee;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1420;--fg:#dbe4f0;--dim:#7f8da3;--ac:#6fd3c4;--pr:#f2b84b;--er:#ff7f76;--wr:#f2b84b;--bar:#161e2e}}
+:root[data-theme="dark"]{--bg:#0e1420;--fg:#dbe4f0;--dim:#7f8da3;--ac:#6fd3c4;--pr:#f2b84b;--er:#ff7f76;--wr:#f2b84b;--bar:#161e2e}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+#t{display:flex;flex-direction:column;height:100%}
+#out{flex:1;overflow-y:auto;padding:12px;white-space:pre-wrap;word-break:break-word}
+#out>div{min-height:1.5em}
+#l{display:flex;gap:6px;align-items:center;padding:10px 12px;background:var(--bar)}
+#pr{color:var(--pr);white-space:pre}
+#in{flex:1;min-width:0;background:transparent;border:0;outline:0;color:inherit;font:inherit;font-size:16px;caret-color:var(--pr)}
+#l:focus-within{box-shadow:inset 0 2px 0 var(--pr)}
+.mi{cursor:pointer;white-space:pre;padding:1px 0}.sel{color:var(--pr)}.lg{color:var(--pr)}
+.ac{color:var(--ac)}.er{color:var(--er)}.wr{color:var(--wr)}.dm{color:var(--dim)}
+#iw{position:relative;flex:1;min-width:0;display:flex}#gh{position:absolute;left:0;top:50%;transform:translateY(-50%);font-size:16px;color:var(--dim);white-space:pre;pointer-events:none;max-width:100%;overflow:hidden}#in{width:100%}
+</style>
+</head>
+<body>
+<div id="t">
+<div id="out"></div>
+<div id="l"><span id="pr"></span><span id="iw"><span id="gh"></span><input id="in" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Terminal input"></span></div>
+</div>
+<script>
+const $=s=>document.querySelector(s),out=$('#out'),inp=$('#in'),pr=$('#pr');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),rnd=(a,b)=>a+Math.random()*(b-a);
+const ALLOWED=['echo','ping','dns','trace','port'],SCRIPT=['set','ask','choose','if','goto','end','else','endif','repeat','endrepeat','get','details'];
+const okLine=l=>{const t=l.trim(),w=t.split(/\s+/)[0];return /^\w+:$/.test(t)||ALLOWED.includes(w)||SCRIPT.includes(w)};
+const TPL=[
+ {n:'Guess the number',k:'game',d:'Guess a number from 1 to 20',r:['set n rand 1 20','set tries 0','echo I picked a number from 1 to 20.','top:','ask g Your guess:','set tries add 1','if g = n goto win','if g < n goto low','echo Too high.','goto top','low:','echo Too low.','goto top','win:','echo You got it in {tries} tries!']},
+ {n:'Network quiz',k:'game',d:'One question with a menu',r:['echo Which command shows a domain’s records?','choose a ping|dns|trace|port','if a = dns goto yes','echo Not quite. It was dns.','end','yes:','echo Correct!']},
+ {n:'Dice roller',k:'game',d:'Roll two dice',r:['set a rand 1 6','set b rand 1 6','echo You rolled {a} and {b}.']},
+ {n:'Host checker',k:'tool',d:'Ping and look up any host you type',r:['ask h Host to check:','ping -c 3 {h}','dns {h}']},
+ {n:'Site health',k:'tool',d:'Ping, look up and test port 443',r:['echo Checking example.com...','ping -c 2 example.com','dns example.com','port example.com 443']},
+ {n:'System info',k:'tool',d:'Show your setup, like neofetch',r:['echo {user}@{host}','echo OS: {os}','echo Programs: {programs} installed','echo Theme: {theme}','echo Uptime: {uptime}']},
+ {n:'Blank program',k:'starter',d:'My program',r:['echo Hello from <name>']}
+];
+let M=null;
+const BUILT=['help','clear','whoami','ping','dns','trace','port','vpt','omp','theme','setup','reset','sudo','echo'];
+const CAT={
+ speedtest:{v:'1.2',src:'https://pages.dev/opennet/speedtest',d:'Quick latency check against two hosts',run:['echo Running speed test...','ping -c 2 cloudflare.com','ping -c 2 example.org','echo Done.']},
+ dnskit:{v:'0.9',src:'https://hosts.dev/opennet/dnskit',d:'Look up several domains at once',run:['dns example.com','dns example.org']},
+ watch:{v:'2.0',src:'https://pages.dev/opennet/watch',d:'Ping one host six times',run:['ping -c 6 example.com']},
+ 'omp-blocks':{v:'0.1',src:'https://registry.opennet.dev/plugins/omp-blocks',d:'Block builder for omp, Shortcuts-style',app:'blocks',perm:'none (works only inside omp)',run:[]}
+};
+let S={u:'',n:'',host:'term',pw:'',t:'',progs:{},inst:{}},res=null,busy=true,hist=[],hi=0,sOk=0;
+function save(){try{localStorage.setItem('ntl1',JSON.stringify(S))}catch(e){}}
+function load(){try{const v=localStorage.getItem('ntl1');if(v)S=Object.assign(S,JSON.parse(v))}catch(e){}}
+function applyT(){const r=document.documentElement;S.t?r.dataset.theme=S.t:delete r.dataset.theme}
+function p(t='',c=''){const d=document.createElement('div');if(c)d.className=c;d.textContent=t;out.appendChild(d);out.scrollTop=out.scrollHeight}
+function ask(label,secret){return new Promise(r=>{pr.textContent=label;inp.type=secret?'password':'text';inp.value='';res={r,secret,label};inp.focus();gh()})}
+function setP(){pr.textContent=`${S.u}@${S.host}:~$ `;inp.type='text';gh()}
+const h=s=>{let x=5381;for(const c of s)x=((x*33)^c.charCodeAt(0))>>>0;return x.toString(16)};
+const hh=s=>{let x=2166136261;for(const c of s){x^=c.charCodeAt(0);x=Math.imul(x,16777619)>>>0}return x};
+const ip=s=>{const x=hh(s);return[(x>>>24)%200+11,(x>>>16)&255,(x>>>8)&255,x&255].join('.')};
+const perms=r=>r.some(l=>/^(ping|dns|trace|port)\b/.test(l.trim()))?'network':'none';
+const enc=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o))));
+function dec(c){try{const o=JSON.parse(decodeURIComponent(escape(atob(c.slice(6)))));
+ if(!/^[\w-]{1,20}$/.test(o.n)||BUILT.includes(o.n)||CAT[o.n]||!Array.isArray(o.r)||o.r.length>30||!o.r.every(l=>typeof l==='string'&&l.length<121&&okLine(l)))return null;
+ return{n:o.n,v:String(o.v).slice(0,8),d:String(o.d||'').slice(0,80),r:o.r}}catch(e){return null}}
+
+async function auth(){
+ if(Date.now()-sOk<3e5)return true;
+ for(let i=0;i<3;i++){const a=await ask(`[sudo] password for ${S.u}: `,1);if(h(a)===S.pw){sOk=Date.now();return true}p('Sorry, try again.','er')}
+ p('sudo: 3 incorrect password attempts','er');return false}
+
+async function setup(){
+ p('OpenNet Lite: a terminal that only talks to the network.','ac');
+ p('Let’s set up your account. Press Enter to accept the [default].\n');
+ S.n=(await ask('Name: ')).trim()||'Guest';
+ const d=S.n.toLowerCase().replace(/\W/g,'')||'user';
+ S.u=(await ask(`Username [${d}]: `)).trim().toLowerCase().replace(/[^\w-]/g,'')||d;
+ for(;;){const a=await ask('Password: ',1);
+  if(a.length<4){p('Use at least 4 characters.','er');continue}
+  if(a===await ask('Confirm password: ',1)){S.pw=h(a);break}
+  p('Passwords do not match.','er')}
+ S.host=(await ask('Hostname [term]: ')).trim().replace(/[^\w-]/g,'')||'term';
+ const ti=await menu('Theme',['Auto (follow device)','Dark','Light']);
+ S.t=['','dark','light'][ti]||'';applyT();save();
+ p(`\nAll set, ${S.n}. Network results in this web version are simulated.\n`,'ac');
+ if(await menu('Run the 30-second tour?',['Yes, show me','No, skip it'])===0)await tour();else p('Type “help” to see commands.')}
+
+async function tour(){
+ p('\nQuick tour. Type each command, or “skip”.\n','ac');
+ const T=[['ping example.com','Measures how long a host takes to answer.'],['dns example.com','Looks up a domain’s records.'],['sudo vpt list','Shows programs you can install. “sudo” asks for your password.']];
+ for(const[c,d]of T){p(d);for(;;){const v=(await ask('tour> ')).trim();
+  if(v==='skip')return p('Tour skipped. Type “help” any time.');
+  if(v===c){await run(c);break}p(`Type: ${c}`,'wr')}}
+ p('\nThat’s the tour. Try “sudo vpt update”, or make a program with “omp new hello”.','ac')}
+
+async function ping(a){
+ let n=4;const i=a.indexOf('-c');if(i>-1){n=Math.min(Math.max(+a[i+1]||4,1),10);a.splice(i,2)}
+ const H=a[0];if(!H)return p('usage: ping [-c N] <host>');
+ const x=hh(H),base=8+x%60,ad=ip(H),t=[];
+ p(`PING ${H} (${ad}): 56 data bytes`);
+ for(let k=1;k<=n;k++){await sleep(400);const m=base+rnd(0,9);t.push(m);p(`64 bytes from ${ad}: icmp_seq=${k} ttl=${48+x%16} time=${m.toFixed(1)} ms`)}
+ const av=t.reduce((s,v)=>s+v,0)/n;
+ p(`\n--- ${H} ping statistics ---\n${n} packets transmitted, ${n} received, 0% packet loss\nrtt min/avg/max = ${Math.min(...t).toFixed(1)}/${av.toFixed(1)}/${Math.max(...t).toFixed(1)} ms`)}
+function dns(a){
+ const H=a[0];if(!H)return p('usage: dns <host>');const x=hh(H);
+ p(`;; QUESTION\n${H}.  IN  A\n\n;; ANSWER`);
+ p(`${H}.  300   IN  A     ${ip(H)}`);
+ p(`${H}.  300   IN  AAAA  2606:4700:${(x&65535).toString(16)}::${((x>>>8)&65535).toString(16)}`);
+ p(`${H}.  3600  IN  MX    10 mail.${H}.`);
+ p(`\n;; Query time: ${Math.round(rnd(8,60))} msec`)}
+async function trace(a){
+ const H=a[0];if(!H)return p('usage: trace <host>');
+ const x=hh(H),n=5+x%4;let b=1;p(`traceroute to ${H} (${ip(H)}), 30 hops max`);
+ for(let k=1;k<=n;k++){await sleep(350);b+=rnd(2,12);p(`${String(k).padStart(2)}  ${k===n?ip(H):ip(H+k)}  ${b.toFixed(1)} ms`)}}
+async function port(a){
+ const H=a[0],n=+a[1];if(!H||!(n>0&&n<65536))return p('usage: port <host> <port>');
+ await sleep(500);const o=[22,53,80,443].includes(n)||hh(H+n)%4===0;
+ p(`Connection to ${H} ${n} port [tcp] ${o?'succeeded!':'refused'}`,o?'ac':'er')}
+
+function show(n,x){
+ p(`Package: ${n} ${x.v}\nSource: ${x.src}\nPermissions: ${x.perm||perms(x.run)}\nDescription: ${x.d}`);
+ p(x.ver?'Status: verified source':'Status: UNVERIFIED. Anyone can publish this, so only install code you trust.',x.ver?'ac':'wr')}
+function menu(title,items){return new Promise(r=>{
+ p((title?title+'  ':'')+'↑↓ Enter, Esc, or tap','dm');
+ const el=document.createElement('div'),rows=items.map((t,i)=>{const d=document.createElement('div');d.className='mi';d.onclick=()=>pick(i);el.appendChild(d);return d});
+ const mark=()=>rows.forEach((d,i)=>{d.classList.toggle('sel',i===M.i);d.textContent=(i===M.i?'› ':'  ')+items[i]});
+ const pick=i=>{M=null;el.remove();p(`${i<0?'✖':'✔'} ${items[i]||'Cancelled'}`,'dm');r(i)};
+ out.appendChild(el);M={i:0,n:items.length,pick,mark};mark();out.scrollTop=out.scrollHeight;inp.focus()})}
+const T0=Date.now();
+const SYS=()=>{const m=Math.floor((Date.now()-T0)/6e4);return{os:'OpenNet Lite',user:S.u,name:S.n,host:S.host,theme:S.t||'auto',date:new Date().toLocaleDateString(),time:new Date().toLocaleTimeString(),programs:String(Object.keys(S.inst).length),projects:String(Object.keys(S.progs).length),uptime:m<1?'under a minute':m+' min'}};
+const LOGO=String.raw`  .-~~~~~~~-.
+ / # # # # # \
+ |-+-+-+-+-+-|
+ | # # # # # |
+ \-+-+-+-+-+-/
+  '---------'`.split('\n');
+function netfetch(){
+ const s=SYS(),H=`${s.user}@${s.host}`,I=[H,'-'.repeat(H.length),`OS: ${s.os}`,`Programs: ${s.programs} installed`,`Projects: ${s.projects}`,`Theme: ${s.theme}`,`Uptime: ${s.uptime}`,'Network: simulated'];
+ for(let i=0;i<Math.max(LOGO.length,I.length);i++){const d=document.createElement('div'),a=document.createElement('span'),b=document.createElement('span');
+  a.className='lg';a.textContent=(LOGO[i]||'').padEnd(17);b.textContent=I[i]||'';d.append(a,b);out.appendChild(d)}
+ out.scrollTop=out.scrollHeight}
+const APPS={blocks:()=>p('omp-blocks is a plugin for omp. Use it with: omp build <name>')};
+async function runProg(L){
+ const V={},sub=s=>s.replace(/\{(\w+)\}/g,(m,k)=>V[k]??SYS()[k]??''),lab={},J={},C={},stk=[];
+ L.forEach((l,i)=>{const m=l.trim().match(/^(\w+):$/);if(m)lab[m[1]]=i});
+ L.forEach((l,i)=>{const w=l.trim().split(/\s+/);
+  if(w[0]==='repeat'||(w[0]==='if'&&w[4]!=='goto'))stk.push({i,e:-1});
+  else if(w[0]==='else'&&stk.length)stk[stk.length-1].e=i;
+  else if(w[0]==='endif'||w[0]==='endrepeat'){const o=stk.pop();if(!o)return;
+   if(w[0]==='endrepeat'){J[o.i]=i;J[i]=o.i}else{J[o.i]={e:o.e,end:i};if(o.e>=0)J[o.e]={end:i}}}});
+ let pc=0,st=0;
+ while(pc<L.length){
+  if(st++>1000)return p('Stopped: too many steps.','er');
+  const l=L[pc++].trim();if(/^\w+:$/.test(l))continue;
+  const u=sub(l),t=u.split(/\s+/),c=t[0];
+  if(S.showCmd)p(`$ ${u}`,'dm');
+  if(c==='end')return;
+  if(c==='echo'){p(u.replace(/^echo\s?/,''));continue}
+  if(c==='details'){p(Object.entries(SYS()).map(([k,v])=>`${k}: ${v}`).join('\n'));continue}
+  if(c==='get'){V[t[1]]=t[1]==='datetime'?`${SYS().date} ${SYS().time}`:Object.entries(SYS()).map(([k,v])=>`${k}: ${v}`).join('\n');continue}
+  if(c==='else'){pc=J[pc-1].end+1;continue}
+  if(c==='endif')continue;
+  if(c==='repeat'){const i=pc-1;if(C[i]===undefined)C[i]=Math.min(+t[1]||0,50);if(C[i]<=0){delete C[i];pc=J[i]+1}continue}
+  if(c==='endrepeat'){const q=J[pc-1];if(--C[q]>0)pc=q+1;else delete C[q];continue}
+  if(c==='set'){V[t[1]]=t[2]==='rand'?String(Math.floor(rnd(+t[3],+t[4]+1))):t[2]==='add'?String((+V[t[1]]||0)+(+t[3]||0)):t.slice(2).join(' ');continue}
+  if(c==='ask'){V[t[1]]=(await ask(t.slice(2).join(' ')+' ')).trim();continue}
+  if(c==='choose'){const o=u.replace(/^choose\s+\w+\s*/,'').split('|');V[t[1]]=o[Math.max(0,await menu('',o))];continue}
+  if(c==='goto'){pc=lab[t[1]]??L.length;continue}
+  if(c==='if'){const g=x=>V[x]??SYS()[x]??x,A=g(t[1]),B=g(t[3]),nm=A!==''&&B!==''&&!isNaN(A)&&!isNaN(B),X=nm?+A:A,Y=nm?+B:B;
+   const ok=t[2]==='='?X===Y:t[2]==='<'?X<Y:t[2]==='>'?X>Y:false;
+   if(t[4]==='goto'){if(ok)pc=lab[t[5]]??L.length}else if(!ok){const j=J[pc-1];pc=(j.e>=0?j.e:j.end)+1}continue}
+  await run(u,false,true)}}
+
+async function vpt(a,root){
+ const s=a[0],n=a[1];
+ if(!s){const m=await menu('vpt',['List programs','Update sources','Upgrade programs','Cancel']);return[()=>vpt(['list']),()=>run('sudo vpt update'),()=>run('sudo vpt upgrade')][m]?.()}
+ if(['install','remove','update','upgrade'].includes(s)&&!root)return p(`E: Could not get lock. Are you root? Try: sudo vpt ${a.join(' ')}`,'er');
+ if(s==='list'){
+  const I=Object.entries(S.inst);
+  p('Installed:','ac');p(I.length?I.map(([k,x])=>`  ${k} ${x.v}${x.up?'  (upgradable)':''}`).join('\n'):'  (none)');
+  p('\nAvailable:','ac');p(Object.entries(CAT).filter(([k])=>!S.inst[k]).map(([k,x])=>`  ${k} ${x.v}  ${x.d}`).join('\n')||'  (all installed)');return}
+ if(s==='info'){const x=S.inst[n]||(CAT[n]&&{...CAT[n],ver:1});if(!x)return p(`E: Unable to locate package ${n}`,'er');return show(n,x)}
+ if(s==='install'){
+  if(!n)return p('usage: sudo vpt install <name|omp://code>');
+  let x,nm=n;
+  if(n.startsWith('omp://')){const o=dec(n);if(!o)return p('E: That omp:// code is not valid.','er');nm=o.n;x={v:o.v,src:'omp://'+n.slice(6,14)+'…',d:o.d,run:o.r}}
+  else if(/^https?:\/\//.test(n))return p('E: This web version cannot download from outside URLs yet. Use an omp:// code or a name from “vpt list”.','er');
+  else if(CAT[n])x={...CAT[n],ver:1};
+  else return p(`E: Unable to locate package ${n}`,'er');
+  show(nm,x);
+  if(await menu('Install this program?',['Install','Cancel'])!==0)return p('Abort.');
+  p(`Get:1 ${x.src} ${nm} ${x.v} [${(1+x.run.length*.3).toFixed(1)} kB]`);await sleep(500);
+  p(`Unpacking ${nm} (${x.v}) ...`);await sleep(400);
+  p(`Setting up ${nm} (${x.v}) ... Done`,'ac');
+  S.inst[nm]={v:x.v,src:x.src,d:x.d,run:x.run,ver:!!x.ver,app:x.app,perm:x.perm};save();p(`Run it by typing: ${nm}`);return}
+ if(s==='remove'){if(!S.inst[n])return p(`E: Package ${n} is not installed`,'er');delete S.inst[n];save();return p(`Removing ${n} ... Done`)}
+ if(s==='update'){
+  const L=[['https://registry.opennet.dev/main',0],['https://mirror.opennet.dev/dnstools',0],['https://old.example.net/legacy',2],...Object.entries(S.inst).map(([k,x])=>[x.src,1,k])];
+  let i=0,by=0;
+  for(const[u,t,k]of L){i++;await sleep(300);const r=Math.random();
+   if(t===2)p(`Ign:${i} ${u} InRelease`,'dm');
+   else if(t===1&&r>.92)p(`Err:${i} ${u} InRelease\n  Could not resolve '${u.replace(/^\w+:\/\//,'').split('/')[0]}'`,'er');
+   else if(t===1&&r<.4){const b=Math.round(rnd(900,5200));by+=b;S.inst[k].up=1;p(`Get:${i} ${u} InRelease [${b.toLocaleString()} B]`,'ac')}
+   else p(`Hit:${i} ${u} InRelease`)}
+  save();
+  p(`Fetched ${by.toLocaleString()} B in 1s (${Math.round(by/1.2).toLocaleString()} B/s)\nReading package lists... Done\nBuilding dependency tree... Done`);
+  const c=Object.values(S.inst).filter(x=>x.up).length;
+  return p(c?`${c} package${c>1?'s':''} can be upgraded. Run “sudo vpt upgrade” to apply.`:'All packages are up to date.')}
+ if(s==='upgrade'){
+  const U=Object.entries(S.inst).filter(([,x])=>x.up);
+  if(!U.length)return p('0 upgraded. Nothing to do.');
+  for(const[k,x]of U){await sleep(400);const[a1,b1]=x.v.split('.');x.v=`${a1}.${(+b1||0)+1}`;delete x.up;p(`Setting up ${k} (${x.v}) ... Done`,'ac')}
+  save();return p(`${U.length} upgraded.`)}
+ p('usage: vpt list | info <name> | sudo vpt install|remove|update|upgrade')}
+
+const BLAB=b=>({show:`Show “${b.v}”`,showv:`Show {${b.v}}`,details:'Show device details',ask:`Ask “${b.q}” → ${b.v}`,choose:`Choose ${b.v}: ${b.o}`,get:`Get ${b.v==='details'?'device details':'date and time'}`,net:`${{ping:'Ping',dns:'Look up',trace:'Trace',port:'Check port'}[b.c]} ${b.h}${b.c==='port'?' '+b.p:''}`,if:`If ${b.a} ${b.o} ${b.b}`,else:'Else',endif:'End if',repeat:`Repeat ${b.n} times`,endrepeat:'End repeat'}[b.t]||b.t);
+const BCMP=b=>({show:`echo ${b.v}`,showv:`echo {${b.v}}`,details:'details',ask:`ask ${b.v} ${b.q}`,choose:`choose ${b.v} ${b.o}`,get:`get ${b.v}`,net:b.c==='ping'?`ping -c 3 ${b.h}`:b.c==='port'?`port ${b.h} ${b.p}`:`${b.c} ${b.h}`,if:`if ${b.a} ${b.o} ${b.b}`,else:'else',endif:'endif',repeat:`repeat ${b.n}`,endrepeat:'endrepeat'}[b.t]);
+const bal=B=>{const s=[];for(const b of B){if(b.t==='if'||b.t==='repeat')s.push(b.t);else if(b.t==='endif'){if(s.pop()!=='if')return 0}else if(b.t==='endrepeat'){if(s.pop()!=='repeat')return 0}}return !s.length};
+const txt=async q=>(await ask(q)).trim().replace(/\s+/g,' ').slice(0,80);
+const vname=async q=>{const v=(await ask(q)).trim();return /^\w{1,12}$/.test(v)?v:''};
+async function newBlock(B){
+ const vars=()=>[...Object.keys(SYS()),...B.filter(b=>['ask','choose','get'].includes(b.t)).map(b=>b.v)].filter((v,i,a)=>a.indexOf(v)===i);
+ const c=await menu('Add block',['Show','Ask','Get','Network','Logic']);
+ if(c===0){const k=await menu('Show',['Text','A variable','Device details']);
+  if(k===0){const v=await txt('Text: ');return v?{t:'show',v}:null}
+  if(k===1){const V=vars(),i=await menu('Which variable?',V);return i<0?null:{t:'showv',v:V[i]}}
+  return k===2?{t:'details'}:null}
+ if(c===1){const k=await menu('Ask',['Type an answer','Pick from options']);if(k<0)return null;
+  const v=await vname('Save the answer as (one word): ');if(!v)return p('Use one word of letters or numbers.','er'),null;
+  if(k===0){const q=await txt('Question: ');return q?{t:'ask',q,v}:null}
+  const o=await txt('Options, separated by |: ');return o?{t:'choose',v,o}:null}
+ if(c===2){const k=await menu('Get',['Device details','Date and time']);return k<0?null:{t:'get',v:k===0?'details':'datetime'}}
+ if(c===3){const k=await menu('Network',['Ping','DNS lookup','Trace route','Port check']);if(k<0)return null;
+  const h=await txt('Host or {variable}: ');if(!/^[\w.{}-]+$/.test(h))return p('Enter a host name like example.com.','er'),null;
+  if(k===3){const q=await txt('Port: ');return /^\d+$/.test(q)?{t:'net',c:'port',h,p:q}:null}
+  return{t:'net',c:['ping','dns','trace'][k],h}}
+ if(c===4){const k=await menu('Logic',['If','Else','End if','Repeat','End repeat']);
+  if(k===1)return{t:'else'};if(k===2)return{t:'endif'};if(k===4)return{t:'endrepeat'};
+  if(k===3){const n=Math.min(Math.max(+await txt('How many times (1-50)? ')||0,1),50);return{t:'repeat',n}}
+  if(k===0){const V=vars(),i=await menu('If which variable?',V);if(i<0)return null;
+   const o=await menu('Is it…',['equal to','less than','more than']);if(o<0)return null;
+   const b=(await txt('Value: ')).split(' ')[0];return b?{t:'if',a:V[i],o:['=','<','>'][o],b}:null}}
+ return null}
+async function ompBuild(n){
+ if(!S.inst['omp-blocks'])return p('Blocks is a plugin. Install it first: sudo vpt install omp-blocks','er');
+ const P=S.progs;let nm=n;
+ if(!nm){const K=Object.keys(P),i=await menu('Build which program?',[...K,'New blank program']);if(i<0)return;nm=i<K.length?K[i]:(await ask('Program name: ')).trim()}
+ if(!/^[\w-]{1,20}$/.test(nm)||BUILT.includes(nm)||CAT[nm])return p('Names use letters, numbers, - and _ (up to 20) and cannot match a built-in command.','er');
+ if(!P[nm])P[nm]={v:'0.1',d:'Built with blocks',r:[],bl:[]};
+ const x=P[nm];
+ if(!x.bl){if(x.r.length&&await menu('This program is written as lines. Blocks would replace them.',['Replace with blocks','Cancel'])!==0)return;x.bl=[];x.r=[]}
+ for(;;){
+  let d=0;const rows=x.bl.map((b,i)=>{if(['else','endif','endrepeat'].includes(b.t))d=Math.max(0,d-1);const r=`${i+1}  ${'  '.repeat(d)}${BLAB(b)}`;if(['if','else','repeat'].includes(b.t))d++;return r}),N=rows.length;
+  const i=await menu(`Blocks in ${nm}`,[...rows,'+ Add block','▶ Run it','Done']);
+  if(i<0||i===N+2)break;
+  if(i===N+1){if(!bal(x.bl))p('Unbalanced: every If needs an End if, and every Repeat needs an End repeat.','wr');else await runProg(x.r);continue}
+  if(i===N){if(N>=30){p('Programs hold up to 30 lines.','er');continue}const b=await newBlock(x.bl);if(b)x.bl.push(b)}
+  else{const a=await menu(BLAB(x.bl[i]),['Replace','Move up','Move down','Insert block below','Delete','Back']);
+   if(a===0){const b=await newBlock(x.bl);if(b)x.bl[i]=b}
+   else if(a===1&&i>0){const t=x.bl[i-1];x.bl[i-1]=x.bl[i];x.bl[i]=t}
+   else if(a===2&&i<N-1){const t=x.bl[i+1];x.bl[i+1]=x.bl[i];x.bl[i]=t}
+   else if(a===3){const b=await newBlock(x.bl);if(b)x.bl.splice(i+1,0,b)}
+   else if(a===4)x.bl.splice(i,1)}
+  x.r=x.bl.map(BCMP);save()}
+ p(`Saved ${nm}. Test it with: omp test ${nm}`)}
+async function ompNew(n){
+ const P=S.progs;let nm=n||(await ask('Program name: ')).trim();
+ if(!/^[\w-]{1,20}$/.test(nm)||BUILT.includes(nm)||CAT[nm])return p('Names use letters, numbers, - and _ (up to 20) and cannot match a built-in command.','er');
+ if(P[nm])return p(`${nm} already exists`,'er');
+ const i=await menu('Choose a template',TPL.map(t=>`${t.n}  (${t.k})`));if(i<0)return p('Cancelled.');
+ const t=TPL[i];P[nm]={v:'0.1',d:t.d,r:t.r.map(l=>l.replace(/<name>/g,nm))};save();
+ p(`Created ${nm} from “${t.n}”. Try: omp test ${nm}`)}
+async function ompSettings(){
+ for(;;){const i=await menu('omp settings',[`Show commands while running: ${S.showCmd?'on':'off'}`,`Autofill, → completes a word: ${S.af===false?'off':'on'}`,'Back']);
+  if(i===0)S.showCmd=!S.showCmd;else if(i===1)S.af=S.af===false;else return;
+  save();gh();p(i===0?`Show commands is now ${S.showCmd?'on':'off'}.`:`Autofill is now ${S.af===false?'off':'on'}.`)}}
+async function ompMenu(){
+ const m=await menu('omp',['New program from a template','My programs','Settings','Build with blocks','Cancel']);
+ if(m===0)return ompNew();if(m===2)return ompSettings();if(m===3)return ompBuild();if(m!==1)return;
+ const K=Object.keys(S.progs);if(!K.length)return p('No programs yet. Choose “New program” first.');
+ const k=K[await menu('Pick a program',K)];if(!k)return;
+ const a=await menu(k,['Test it','Show it','Add a line','Publish','Delete']);
+ if(a===2){const l=(await ask('Line: ')).trim();return omp(['add',k,...l.split(/\s+/)])}
+ const c=['test','show','','publish','rm'][a];if(c)return omp([c,k])}
+async function omp(a){
+ const s=a[0],n=a[1],P=S.progs;
+ if(!s)return ompMenu();
+ if(s==='new')return ompNew(n);
+ if(s==='settings')return ompSettings();
+ if(s==='build')return ompBuild(n);
+ if(s==='list')return p(Object.keys(P).length?Object.entries(P).map(([k,x])=>`  ${k} ${x.v}${x.pub?'  (published)':''}`).join('\n'):'No programs yet. Try: omp new hello');
+ if(!['new','add','edit','del','desc','show','test','publish','rm'].includes(s))return p('usage: omp new|add|edit|del|desc|show|test|publish|rm|settings <name> ...\n       omp list');
+ if(!/^[\w-]{1,20}$/.test(n||'')||(s==='new'&&BUILT.includes(n)))return p(`usage: omp ${s} <name>  (letters, numbers, - and _ only, not a built-in command)`);
+ if(s==='new'){if(P[n])return p(`${n} already exists`,'er');P[n]={v:'0.1',d:'My program',r:[`echo Hello from ${n}`]};save();return p(`Created ${n}. Add commands with: omp add ${n} ping example.com`)}
+ const x=P[n];if(!x)return p(`No program named ${n}. Try: omp new ${n}`,'er');
+ if(s==='add'){const l=a.slice(2).join(' ').trim();
+  if(!l||!okLine(l))return p(`Programs can only use: ${ALLOWED.concat(SCRIPT).join(', ')}`,'er');
+  if(x.r.length>=30||l.length>120)return p('Too long. Programs hold up to 30 lines of 120 characters.','er');
+  x.r.push(l);save();return p(`Added line ${x.r.length}.`)}
+ if(s==='edit'||s==='del'){const k=(+a[2])-1;
+  if(!(k>=0&&k<x.r.length))return p(`usage: omp ${s} ${n} <line number 1-${x.r.length}>${s==='edit'?' <new text>':''}`,'er');
+  if(s==='del'){x.r.splice(k,1);save();return p('Line deleted.')}
+  const l=a.slice(3).join(' ').trim();
+  if(!l||!okLine(l)||l.length>120)return p(`Programs can only use: ${ALLOWED.concat(SCRIPT).join(', ')}`,'er');
+  x.r[k]=l;save();return p(`Line ${k+1} changed.`)}
+ if(s==='desc'){x.d=a.slice(2).join(' ').slice(0,80)||x.d;save();return p('Description saved.')}
+ if(s==='show')return p(`${n} ${x.v}\n${x.d}\nPermissions: ${perms(x.r)}\n\n${x.r.map((l,i)=>`${i+1}  ${l}`).join('\n')}`);
+ if(s==='test')return runProg(x.r);
+ if(s==='rm'){delete P[n];save();return p(`Removed ${n}.`)}
+ if(s==='publish'){x.pub=(x.pub||0)+1;x.v='1.'+(x.pub-1);save();
+  p(`Published ${n} ${x.v}. Share this link. Anyone can install it with:\n\nsudo vpt install omp://${enc({n,v:x.v,d:x.d,r:x.r}).replace(/^/,'')}`,'ac')}}
+
+async function run(line,root=false,sb=false){
+ const t=line.trim().split(/\s+/),c=t[0],a=t.slice(1);
+ if(!c)return;
+ if(sb&&!ALLOWED.includes(c))return p(`${c}: blocked by the sandbox`,'er');
+ if(!sb&&S.inst[c]&&!BUILT.includes(c))return S.inst[c].app?APPS[S.inst[c].app]():runProg(S.inst[c].run);
+ switch(c){
+  case'sudo':if(!a.length)return p('usage: sudo <command>');if(!await auth())return;return run(a.join(' '),true,sb);
+  case'help':return p('Commands\n  ping [-c N] <host>      check latency\n  dns <host>              look up records\n  trace <host>            show the route\n  port <host> <port>      test a port\n  vpt <cmd>               install programs (list, info, install, remove, update, upgrade)\n  omp                     open the menu: templates, games, publish\n  omp <cmd>               new, add, edit, del, desc, show, test, publish, list, rm, settings, build\n  theme dark|light|auto   whoami   clear   setup   reset   netfetch\n\nMenus: ↑ ↓ to move, Enter to pick, Esc to cancel, or tap.\nNetwork results are simulated in this web version.');
+  case'clear':out.innerHTML='';return;
+  case'netfetch':return netfetch();
+  case'whoami':return p(S.u);
+  case'echo':return p(a.join(' '));
+  case'ping':return ping(a);
+  case'dns':return dns(a);
+  case'trace':return trace(a);
+  case'port':return port(a);
+  case'vpt':return vpt(a,root);
+  case'omp':return omp(a);
+  case'theme':if(!['dark','light','auto'].includes(a[0]))return p('usage: theme dark|light|auto');S.t=a[0]==='auto'?'':a[0];applyT();return save();
+  case'setup':return setup();
+  case'reset':if(/^y/i.test(await ask('Erase everything and start over? [y/N] '))){try{localStorage.removeItem('ntl1')}catch(e){}S={u:'',n:'',host:'term',pw:'',t:'',progs:{},inst:{}};applyT();out.innerHTML='';await setup()}return;
+  default:if(S.inst[c])return runProg(S.inst[c].run);p(`${c}: command not found. Type “help”.`,'er')}}
+
+async function exec(v){busy=true;try{await run(v)}catch(e){p('error: '+e.message,'er')}busy=false;setP();inp.focus()}
+inp.addEventListener('keydown',e=>{
+ if(M){const k=e.key;
+  if(k==='ArrowUp'){M.i=(M.i+M.n-1)%M.n;M.mark()}else if(k==='ArrowDown'){M.i=(M.i+1)%M.n;M.mark()}
+  else if(k==='Enter')M.pick(M.i);else if(k==='Escape')M.pick(-1);
+  e.preventDefault();return}
+ if(e.key==='Enter'){const v=inp.value;inp.value='';gh();
+  if(res){const q=res;res=null;inp.type='text';pr.textContent='';p(q.label+(q.secret?'':v));q.r(v)}
+  else if(!busy){p(pr.textContent+v);if(v.trim()){hist.push(v);hi=hist.length;exec(v)}}}
+ else if(e.key==='ArrowUp'&&!res&&hi>0){hi--;inp.value=hist[hi];e.preventDefault()}
+ else if(e.key==='ArrowDown'&&!res&&hi<hist.length){hi++;inp.value=hist[hi]||'';e.preventDefault()}});
+out.addEventListener('click',()=>{if(!String(getSelection()))inp.focus()});
+function sug(){
+ if(S.af===false||inp.type==='password'||M)return '';
+ const v=inp.value,SW=ALLOWED.concat(SCRIPT);let w='',pool=[],m;
+ if(res){if(res.label==='Line: '&&/^\w+$/.test(v)){w=v;pool=SW}}
+ else if(!busy){
+  if(/^[\w-]+$/.test(v)){w=v;pool=[...BUILT,'netfetch',...Object.keys(S.inst)]}
+  else if((m=v.match(/^omp (?:add [\w-]+|edit [\w-]+ \d+) (\w+)$/))){w=m[1];pool=SW}}
+ const c=pool.filter(x=>x.startsWith(w)&&x!==w).sort((a,b)=>a.length-b.length||(a<b?-1:1))[0];
+ return c?c.slice(w.length):''}
+function gh(){const g=$('#gh');g.textContent='';const t=sug();if(!t)return;
+ const a=document.createElement('span'),b=document.createElement('span');
+ a.style.visibility='hidden';a.textContent=inp.value;b.textContent=t;b.style.pointerEvents='auto';b.style.cursor='pointer';
+ b.onclick=()=>{inp.value+=t;gh();inp.focus()};g.append(a,b)}
+inp.addEventListener('input',gh);
+inp.addEventListener('keydown',e=>{if((e.key==='ArrowRight'||e.key==='Tab')&&inp.selectionStart===inp.value.length){const t=sug();if(t){e.preventDefault();inp.value+=t;gh()}}});
+(async()=>{load();applyT();
+ if(!S.u)await setup();else p(`Welcome back, ${S.n}. Type “help”.`,'ac');
+ busy=false;setP();inp.focus()})();
+</script>
+</body>
+</html>
