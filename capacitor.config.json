@@ -1,0 +1,9 @@
+{
+  "appId": "dev.opennet.lite",
+  "appName": "OpenNet",
+  "webDir": "app",
+  "backgroundColor": "#0e1420",
+  "server": {
+    "androidScheme": "https"
+  }
+}

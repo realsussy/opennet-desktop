@@ -1,0 +1,56 @@
+{
+  "name": "opennet",
+  "version": "1.0.0",
+  "description": "OpenNet Lite, a terminal that only talks to the network",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/assets": "^3.0.5"
+  },
+  "build": {
+    "appId": "dev.opennet.lite",
+    "productName": "OpenNet",
+    "files": [
+      "main.js",
+      "app/**/*",
+      "build/icon.png"
+    ],
+    "directories": {
+      "buildResources": "build"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Network",
+      "icon": "build/icon.png",
+      "executableArgs": [
+        "--no-sandbox"
+      ],
+      "artifactName": "OpenNet-${version}-linux-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "OpenNet-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "OpenNet-Portable-${version}.${ext}"
+    }
+  }
+}
