@@ -5,5 +5,9 @@
   "backgroundColor": "#0e1420",
   "server": {
     "androidScheme": "https"
+  },
+  "ios": {
+    "backgroundColor": "#0e1420",
+    "preferredContentMode": "mobile"
   }
 }
