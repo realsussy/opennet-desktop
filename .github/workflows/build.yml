@@ -52,7 +52,7 @@ jobs:
       - run: npx cap add android
       - name: Make the app icons (falls back to the default icon if this fails)
         continue-on-error: true
-        run: npx @capacitor/assets generate --android --iconBackgroundColor '#0e1420' --iconBackgroundColorDark '#0e1420'
+        run: npx @capacitor/assets generate --android --iconBackgroundColor '#0e1420' --iconBackgroundColorDark '#0e1420' --splashBackgroundColor '#0e1420' --splashBackgroundColorDark '#0e1420'
       - run: npx cap sync android
       - name: Build the APK
         working-directory: android
@@ -69,3 +69,42 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: OpenNet-Android.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - run: npx cap add ios
+      - name: Make the app icon and splash (falls back to the defaults if this fails)
+        continue-on-error: true
+        run: npx @capacitor/assets generate --ios --iconBackgroundColor '#0e1420' --iconBackgroundColorDark '#0e1420' --splashBackgroundColor '#0e1420' --splashBackgroundColorDark '#0e1420'
+      - run: npx cap sync ios
+      - name: Build the app without signing it
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package the IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry OpenNet-iOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opennet-ios
+          path: OpenNet-iOS-unsigned.ipa
+          if-no-files-found: error
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: OpenNet-iOS-unsigned.ipa
