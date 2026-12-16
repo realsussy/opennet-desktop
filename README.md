@@ -2,7 +2,7 @@
 
 OpenNet Lite is a terminal that only talks to the network, packaged as apps:
 
-- **iPhone and iPad:** an unsigned IPA (see below)
+- **iPhone and iPad:** (no)
 - **Android:** an APK
 - **Linux:** an AppImage
 - **Windows:** an installer and a portable `.exe`
@@ -28,7 +28,6 @@ Lite has no claude.ai features: no chat, no Duo and no sync. Everything else is 
 
 ## Running the apps
 
-- **iPhone:** the IPA isn't signed, because Apple only lets signed apps run. Install it with a sideloading app such as AltStore, SideStore or Sideloadly, which sign it with your Apple ID. Free Apple IDs expire the app after 7 days and allow 3 apps. TrollStore keeps the app permanently, but only on certain older iOS versions.
 - **Android:** open the downloaded `OpenNet-Android.apk`. Android will ask you to allow installing apps from this source, which you need to turn on once. It's signed with a debug key, so Play Protect may show a warning.
 - **Linux:** make the file executable and run it.
 
